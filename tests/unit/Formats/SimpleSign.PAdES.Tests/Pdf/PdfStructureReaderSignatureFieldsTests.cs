@@ -88,4 +88,47 @@ public sealed class PdfStructureReaderSignatureFieldsTests
 
         await Should.ThrowAsync<EncryptedPdfException>(() => Read(builder));
     }
+
+    private static async Task<IReadOnlyList<string>> ReadEmpty(PdfFileBuilder builder)
+    {
+        using var stream = new MemoryStream(builder.ToArray());
+        return await PdfStructureReader.ReadEmptySignatureFieldNamesAsync(stream);
+    }
+
+    [Fact]
+    public async Task ReadEmptySignatureFieldNamesAsync_LeavesOutSignedAndOtherFields()
+    {
+        var builder = Catalog("10 0 R 12 0 R 13 0 R 14 0 R")
+            .Object(10, "<< /FT /Sig /T (Signed) /V 11 0 R /Subtype /Widget /Rect [0 0 0 0] >>")
+            .Object(12, "<< /FT /Sig /T (Client) /Subtype /Widget /Rect [72 100 300 160] >>")
+            .Object(13, "<< /FT /Tx /T (Name) /Subtype /Widget /Rect [0 0 0 0] >>")
+            .Object(14, "<< /FT /Sig /T (Witness) /V null /Subtype /Widget /Rect [0 0 0 0] >>");
+        Signature(builder, 11).EndRevision();
+
+        (await ReadEmpty(builder)).ShouldBe(["Client", "Witness"]);
+        // The signature dictionaries' reader never lists an empty field.
+        (await Read(builder)).ShouldHaveSingleItem().FieldName.ShouldBe("Signed");
+    }
+
+    [Fact]
+    public async Task ReadEmptySignatureFieldNamesAsync_KidField_HasItsFullyQualifiedName()
+    {
+        var builder = Catalog("10 0 R")
+            .Object(10, "<< /T (Parties) /FT /Sig /Kids [11 0 R] >>")
+            .Object(11, "<< /T (Buyer) /Parent 10 0 R /Subtype /Widget /Rect [0 0 0 0] >>")
+            .EndRevision();
+
+        (await ReadEmpty(builder)).ShouldBe(["Parties.Buyer"]);
+    }
+
+    [Fact]
+    public async Task ReadEmptySignatureFieldNamesAsync_NoAcroForm_IsEmpty()
+    {
+        var builder = new PdfFileBuilder()
+            .Object(1, "<< /Type /Catalog /Pages 2 0 R >>")
+            .Object(2, "<< /Type /Pages /Kids [] /Count 0 >>")
+            .EndRevision();
+
+        (await ReadEmpty(builder)).ShouldBeEmpty();
+    }
 }
