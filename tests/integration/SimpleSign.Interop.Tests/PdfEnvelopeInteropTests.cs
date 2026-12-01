@@ -4,6 +4,7 @@ using Shouldly;
 using SimpleSign.Core.Extensions;
 using SimpleSign.PAdES;
 using SimpleSign.PAdES.Envelope;
+using SimpleSign.PAdES.Inspection;
 using SimpleSign.PAdES.Signing;
 using SimpleSign.TestHelpers;
 using Xunit;
@@ -52,6 +53,27 @@ public sealed class PdfEnvelopeInteropTests(OfflinePki pki, ITestOutputHelper ou
         signatures.ShouldAllBe(s => s.Error == null && s.Intact && s.Valid && s.Trusted && s.DocmdpOk != false);
         signatures[0].ModificationLevel.ShouldBeOneOf("FORM_FILLING", "LTA_UPDATES", "NONE");
         signatures[1].Coverage.ShouldBe("ENTIRE_FILE");
+    }
+
+    [SkippableTheory(DisplayName = "qpdf: a prepared envelope saved again by qpdf, then signed, is the same document (PdfContentComparer)")]
+    [MemberData(nameof(Sources))]
+    public async Task Envelope_RewrittenByQpdfThenSigned_IsSameContent(string source)
+    {
+        InteropTools.Require(InteropTool.Qpdf);
+        var (_, prepared) = (await StagesAsync(source))[0];
+        string input = pki.Write("before-qpdf.pdf", prepared);
+        string rewritten = Path.Combine(Path.GetDirectoryName(input)!, "rewritten-by-qpdf.pdf");
+
+        // A signer that saves the whole file again before signing: other object numbers, object streams.
+        var run = await InteropTools.RunAsync(InteropTool.Qpdf, "--object-streams=generate", input, rewritten);
+        output.WriteLine(run.Output);
+        run.ExitCode.ShouldBeOneOf(0, 3);
+        byte[] signed = await PadesSigner.Document(File.ReadAllBytes(rewritten)).WithCertificate(pki.Pki.Leaf, pki.Chain).WithHttpClientProvider(pki.Http)
+            .WithEnvelopeField("SimpleSign_1").AsCertification(CertificationLevel.FormFilling).SignAsync();
+
+        var comparison = PdfContentComparer.Compare(prepared, signed);
+        comparison.Differences.ShouldBeEmpty();
+        comparison.SameContent.ShouldBeTrue();
     }
 
     /// <summary>The prepared document, then signed by the first signer (certifying), then by the second.</summary>

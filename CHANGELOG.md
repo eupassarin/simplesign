@@ -7,8 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-01
+
 ### Added
 
+- **`PdfContentComparer.Compare(before, after)`** in `SimpleSign.PAdES.Inspection`: whether two PDFs are the same
+  document whatever the way they are written, and what differs (`PdfContentComparison`). Some signers save the whole
+  file again before signing it (other object numbers, object streams, other compression) instead of appending an
+  incremental update, so "the signed file starts with the file sent" no longer holds; this compares the page count,
+  each page's boxes, rotation, decoded content, resources and annotations, the embedded files and the document's
+  actions, through the object graph, leaving out signature fields' widgets, the AcroForm, the DSS and the metadata.
+- **`PdfStructureReader.ReadEmptySignatureFieldNamesAsync(stream)`**: the fully qualified names of a PDF's empty
+  signature fields, the ones `SignatureFieldOptions.ExistingFieldName` can sign. `ReadSignatureFieldsAsync` reads
+  signature dictionaries, so it never listed an empty field (`!IsSigned` was always empty).
 - `FiscalSignatureResult.BatchEventId`: in an eSocial or EFD-Reinf batch, the Id of the `evento` that holds the
   signature. `XmlDsigSignerBuilder.Document` and `XmlDsigDeferredSignerBuilder.Document`: the XML to sign, for extensions that
   check the input.

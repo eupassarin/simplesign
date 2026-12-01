@@ -56,6 +56,33 @@ public sealed partial class PdfStructureReader
         return fields.AsReadOnly();
     }
 
+    /// <summary>
+    /// The fully qualified names of the document's empty signature fields, in field-tree order: the terminal
+    /// <c>/FT /Sig</c> fields of the latest revision's AcroForm with no signature dictionary as their own <c>/V</c>.
+    /// These are the fields <see cref="Signing.SignatureFieldOptions.ExistingFieldName"/> can sign.
+    /// <see cref="ReadSignatureFieldsAsync"/> reads signature dictionaries, so it never lists an empty field.
+    /// </summary>
+    /// <exception cref="Exceptions.EncryptedPdfException">The document is encrypted.</exception>
+    public static async Task<IReadOnlyList<string>> ReadEmptySignatureFieldNamesAsync(Stream pdfStream, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pdfStream);
+        if (!pdfStream.CanSeek)
+        {
+            throw new ArgumentException("Stream must be seekable to parse PDF structure.", nameof(pdfStream));
+        }
+
+        var document = await OpenDocumentAsync(pdfStream, cancellationToken).ConfigureAwait(false);
+        ThrowIfEncrypted(document);
+        if (document.Catalog is null)
+        {
+            return [];
+        }
+
+        return [.. document.View().Fields
+            .Where(f => f.IsSignature && f.Id is not null && f.Kids.Count == 0 && f.Dictionary.Get(PdfName.V) is not (PdfReference or PdfDictionary))
+            .Select(f => f.FullName)];
+    }
+
     /// <summary>An empty text string is no value, as the reader has always reported it.</summary>
     private static string? NullIfEmpty(string? text) => string.IsNullOrEmpty(text) ? null : text;
 
