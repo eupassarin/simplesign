@@ -171,7 +171,9 @@ public sealed class EmbeddedRevocationEvidenceTests
         using var pki = new SyntheticPki();
         using var key = pki.Leaf.GetRSAPrivateKey()!;
         using var copy = new CertificateRequest(pki.Leaf.SubjectName, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
-            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+            // Not CreateSelfSigned: it exports the key, which Windows does not allow for one taken from a certificate.
+            .Create(pki.Leaf.SubjectName, X509SignatureGenerator.CreateForRSA(key, RSASignaturePadding.Pkcs1),
+                DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1), [1, 2, 3, 4]);
         using var httpClient = MockHttpHandler.Failing();
 
         Assert.False(EmbeddedRevocationEvidence.CoversAll(
