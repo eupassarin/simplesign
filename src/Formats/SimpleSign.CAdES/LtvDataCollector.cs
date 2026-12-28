@@ -1,5 +1,6 @@
 using System.Security.Cryptography.X509Certificates;
 using Microsoft.Extensions.Logging;
+using SimpleSign.Core.Extensions;
 using SimpleSign.Core.Http;
 using SimpleSign.Core.Revocation;
 using SimpleSign.Core.Signing;
@@ -15,11 +16,18 @@ public sealed record LtvCollectionResult(
 {
     /// <summary>True when every non-self-signed certificate has an embedded issuer and revocation object.</summary>
     public bool HasCompleteCoverage => CertificateEvidence is not null && CertificateEvidence.All(e => e.IsComplete);
+
+    /// <summary>The certificates without complete evidence and why, to end an error message; empty when there is none.</summary>
+    internal string DescribeGaps() => LtvEvidenceItem.DescribeGaps(
+        (CertificateEvidence ?? []).Where(e => !e.IsComplete).Select(e => (e.Subject, e.Thumbprint, e.AbsenceReason)));
 }
 
 /// <summary>Collected validation evidence for one certificate in an LTV path.</summary>
 public sealed record LtvCertificateEvidence(string Thumbprint, bool IsComplete)
 {
+    /// <summary>The certificate's subject.</summary>
+    public string? Subject { get; init; }
+
     /// <summary>The issuer certificate used to validate the revocation object, when required.</summary>
     public string? IssuerThumbprint { get; init; }
 
@@ -117,11 +125,12 @@ public static class LtvDataCollector
         LongTermValidationOptions options,
         IOcspClient? ocspClient = null,
         CancellationToken cancellationToken = default) =>
-        CollectAsync(httpClientProvider, signerCert, chainCertificates, logger, options, reuseCrlsIssuedAfter: null, ocspClient, cancellationToken);
+        CollectAsync(httpClientProvider, signerCert, chainCertificates, logger, options, reuseCrlsIssuedAfter: null, ocspClient, trustAnchors: null, cancellationToken);
 
     /// <summary>
     /// Collects as <see cref="CollectAsync(IHttpClientProvider, X509Certificate2, IReadOnlyList{X509Certificate2}?, ILogger?, LongTermValidationOptions, IOcspClient?, CancellationToken)"/>,
-    /// reusing CRLs of <see cref="LongTermValidationOptions.RevocationCache"/> issued after <paramref name="reuseCrlsIssuedAfter"/>.
+    /// reusing CRLs of <see cref="LongTermValidationOptions.RevocationCache"/> issued after <paramref name="reuseCrlsIssuedAfter"/>
+    /// and looking for issuers in <paramref name="trustAnchors"/> too.
     /// </summary>
     internal static async Task<LtvCollectionResult> CollectAsync(
         IHttpClientProvider httpClientProvider,
@@ -131,6 +140,7 @@ public static class LtvDataCollector
         LongTermValidationOptions options,
         DateTimeOffset? reuseCrlsIssuedAfter,
         IOcspClient? ocspClient,
+        IReadOnlyList<ITrustAnchorProvider>? trustAnchors,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(httpClientProvider);
@@ -138,7 +148,7 @@ public static class LtvDataCollector
         var evidence = await LtvEvidenceCollector.CollectAsync(
             httpClientProvider.GetClient(), signerCert, chainCertificates, logger, ocspClient, options.RevocationPreference,
             httpClientProvider.OutboundPolicy ?? OutboundHttpPolicy.Default, options.ClockSkewTolerance,
-            options.RevocationCache, reuseCrlsIssuedAfter, cancellationToken).ConfigureAwait(false);
+            options.RevocationCache, reuseCrlsIssuedAfter, trustAnchors, cancellationToken).ConfigureAwait(false);
         return ToResult(evidence);
     }
 
@@ -151,6 +161,7 @@ public static class LtvDataCollector
 
     private static LtvCertificateEvidence ToPublic(LtvEvidenceItem item) => new(item.Thumbprint, item.IsComplete)
     {
+        Subject = item.Subject,
         IssuerThumbprint = item.IssuerThumbprint,
         RevocationEvidenceKind = item.RevocationEvidenceKind switch
         {

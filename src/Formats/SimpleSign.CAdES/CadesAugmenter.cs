@@ -289,12 +289,12 @@ public sealed class CadesAugmenter
         // Through the provider, so its outbound policy (allowed origins, LDAP) applies to the CRL and OCSP requests.
         var evidence = await LtvDataCollector.CollectAsync(
             _httpClientProvider, signer, known, _logger, new LongTermValidationOptions { RevocationCache = _revocationCache },
-            CachedCrl.GenTime(archive ? parsed.ArchiveTimestampToken : parsed.SignatureTimestampToken), ocspClient: null, cancellationToken)
+            CachedCrl.GenTime(archive ? parsed.ArchiveTimestampToken : parsed.SignatureTimestampToken), ocspClient: null, _trustAnchors, cancellationToken)
             .ConfigureAwait(false);
         if (evidence.CertificateRawData.Count == 0 || !evidence.HasCompleteCoverage)
         {
             throw new SigningException(
-                "The revocation data of the signature could not all be collected: the B-LT level cannot be reached.",
+                "The revocation data of the signature could not all be collected: the B-LT level cannot be reached." + evidence.DescribeGaps(),
                 SigningErrorReason.LevelNotAchievable);
         }
 

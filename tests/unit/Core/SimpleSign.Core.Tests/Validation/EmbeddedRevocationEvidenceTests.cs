@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using SimpleSign.Core.Revocation;
 using SimpleSign.Core.Validation;
 using SimpleSign.TestHelpers;
@@ -124,5 +126,71 @@ public sealed class EmbeddedRevocationEvidenceTests
             pki.Leaf, pki.IntermediateCa, [], [crl], DateTimeOffset.UtcNow.AddDays(40), ocsp));
         Assert.False(EmbeddedRevocationEvidence.CoversCertificate(
             pki.Leaf, pki.IntermediateCa, [], [crl], DateTimeOffset.UtcNow.AddDays(-2), ocsp));
+    }
+
+    [Fact]
+    public void CoversAll_CrossSignedRootWithItsSelfSignedVersion_ReturnsTrue()
+    {
+        using var pki = new SyntheticPki();
+        var (cross, other, _) = pki.CrossSignRoot("http://198.51.100.20/other.crl");
+        using (cross)
+        using (other)
+        {
+            using var httpClient = MockHttpHandler.Failing();
+            byte[][] crls = [pki.BuildLeafCrl(), pki.BuildIntermediateCrl()];
+
+            // The cross-signed version comes first, as in Sectigo's tokens.
+            Assert.True(EmbeddedRevocationEvidence.CoversAll(
+                [pki.Leaf, pki.IntermediateCa, cross, pki.RootCa], [], crls, DateTimeOffset.UtcNow, new OcspClient(httpClient)));
+        }
+    }
+
+    [Fact]
+    public void FindGap_CrossSignedRootAlone_NamesItsIssuer()
+    {
+        using var pki = new SyntheticPki();
+        var (cross, other, _) = pki.CrossSignRoot("http://198.51.100.20/other.crl");
+        using (cross)
+        using (other)
+        {
+            using var httpClient = MockHttpHandler.Failing();
+            X509Certificate2[] certificates = [pki.Leaf, pki.IntermediateCa, cross];
+
+            string? gap = EmbeddedRevocationEvidence.FindGap(
+                certificates, certificates, [], [pki.BuildLeafCrl(), pki.BuildIntermediateCrl()], DateTimeOffset.UtcNow, new OcspClient(httpClient));
+
+            Assert.NotNull(gap);
+            Assert.Contains(cross.Subject, gap, StringComparison.Ordinal);
+            Assert.Contains(other.Subject, gap, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void CoversAll_SelfSignedCopyOfTheSigner_DoesNotReplaceItsRevocationData()
+    {
+        using var pki = new SyntheticPki();
+        using var key = pki.Leaf.GetRSAPrivateKey()!;
+        using var copy = new CertificateRequest(pki.Leaf.SubjectName, key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1)
+            .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddYears(1));
+        using var httpClient = MockHttpHandler.Failing();
+
+        Assert.False(EmbeddedRevocationEvidence.CoversAll(
+            [pki.Leaf, copy], [], [pki.BuildLeafCrl()], DateTimeOffset.UtcNow, new OcspClient(httpClient)));
+    }
+
+    [Fact]
+    public void Choose_SeveralVersionsOfARoot_PrefersTheSelfSignedAndIgnoresOtherKeys()
+    {
+        using var pki = new SyntheticPki();
+        using var unrelated = new SyntheticPki();
+        var (cross, other, _) = pki.CrossSignRoot("http://198.51.100.20/other.crl");
+        using (cross)
+        using (other)
+        {
+            Assert.Same(pki.RootCa, CertificateIssuers.Choose(pki.IntermediateCa, [unrelated.RootCa, cross, pki.RootCa]));
+            Assert.Same(pki.RootCa, CertificateIssuers.Choose(cross, [unrelated.RootCa, other, pki.RootCa]));
+            Assert.Same(other, CertificateIssuers.Choose(cross, [unrelated.RootCa, other]));
+            Assert.Null(CertificateIssuers.Choose(pki.IntermediateCa, [unrelated.RootCa]));
+        }
     }
 }

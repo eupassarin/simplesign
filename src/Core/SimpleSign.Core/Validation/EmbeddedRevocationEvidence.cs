@@ -13,6 +13,7 @@ public static class EmbeddedRevocationEvidence
     /// <summary>
     /// Checks applicable, signed and current OCSP or CRL evidence for every non-self-signed
     /// certificate. This checks evidence integrity and coverage, not certificate-path trust.
+    /// A cross-signed root whose issuer is not available needs none when its self-signed version is.
     /// </summary>
     public static bool CoversAll(
         IReadOnlyList<X509Certificate2> certificates,
@@ -24,6 +25,19 @@ public static class EmbeddedRevocationEvidence
 
     /// <summary>Checks required certificates using issuer certificates available in the artifact.</summary>
     public static bool CoversAll(
+        IReadOnlyList<X509Certificate2> requiredCertificates,
+        IReadOnlyList<X509Certificate2> availableCertificates,
+        IReadOnlyList<byte[]> ocspResponses,
+        IReadOnlyList<byte[]> crls,
+        DateTimeOffset validationTime,
+        IOcspClient ocspClient) =>
+        FindGap(requiredCertificates, availableCertificates, ocspResponses, crls, validationTime, ocspClient) is null;
+
+    /// <summary>
+    /// What <see cref="CoversAll(IReadOnlyList{X509Certificate2}, IReadOnlyList{X509Certificate2}, IReadOnlyList{byte[]}, IReadOnlyList{byte[]}, DateTimeOffset, IOcspClient)"/>
+    /// misses first, naming the certificate; null when the evidence covers every certificate.
+    /// </summary>
+    internal static string? FindGap(
         IReadOnlyList<X509Certificate2> requiredCertificates,
         IReadOnlyList<X509Certificate2> availableCertificates,
         IReadOnlyList<byte[]> ocspResponses,
@@ -54,7 +68,7 @@ public static class EmbeddedRevocationEvidence
 
             if (!availableCertificates.Any(available => available.RawData.AsSpan().SequenceEqual(certificate.RawData)))
             {
-                return false;
+                return $"The certificate '{certificate.Subject}' is not embedded.";
             }
             // A trust-anchor candidate and an OCSP responder with id-pkix-ocsp-nocheck
             // do not need a revocation object of their own.
@@ -68,7 +82,13 @@ public static class EmbeddedRevocationEvidence
             var issuer = availableCertificates.FindIssuerOf(certificate);
             if (issuer is null)
             {
-                return false;
+                // The self-signed version of a cross-signed root ends the path: the cross-signature is only another way up.
+                if (availableCertificates.Any(available => CertificateIssuers.IsSelfSignedVersionOf(available, certificate)))
+                {
+                    continue;
+                }
+
+                return $"The issuer of '{certificate.Subject}' ('{certificate.Issuer}') is not available.";
             }
 
             pending.Enqueue(issuer);
@@ -77,16 +97,16 @@ public static class EmbeddedRevocationEvidence
             // issued the subject certificate.
             if (!IsIssuedBy(certificate, issuer))
             {
-                return false;
+                return $"The issuer of '{certificate.Subject}' ('{certificate.Issuer}') is not available: the certificate with that name did not sign it.";
             }
 
             if (!CoversCertificate(certificate, issuer, ocspResponses, crls, validationTime, ocspClient))
             {
-                return false;
+                return $"No valid OCSP response or CRL covers '{certificate.Subject}'.";
             }
         }
 
-        return hasRequiredCertificate;
+        return hasRequiredCertificate ? null : "No certificate has revocation data to check.";
     }
 
     /// <summary>An OCSP responder certificate with id-pkix-ocsp-nocheck: it needs no revocation data (RFC 6960 §4.2.2.2.1).</summary>

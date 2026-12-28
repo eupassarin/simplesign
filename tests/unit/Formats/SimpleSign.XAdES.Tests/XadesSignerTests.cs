@@ -1097,6 +1097,21 @@ public sealed class XadesSignerTests
     }
 
     [Fact]
+    public async Task EmbedLtvData_CrlsAndOcspResponses_FollowTheSchemaOrder()
+    {
+        byte[] signed = await XadesSigner.Document(System.Text.Encoding.UTF8.GetBytes("<doc>ltv order</doc>"))
+            .WithCertificate(s_cert)
+            .SignAsync();
+
+        byte[] withLtv = XadesSignatureBuilder.EmbedLtvData(signed, new LtvEvidence([s_cert.RawData], OcspResponses: [[0x30, 0x00]], Crls: [[0x30, 0x00]]));
+
+        var doc = new System.Xml.XmlDocument { PreserveWhitespace = true };
+        doc.Load(new MemoryStream(withLtv));
+        var signature = (System.Xml.XmlElement)doc.GetElementsByTagName("Signature", "http://www.w3.org/2000/09/xmldsig#")[0]!;
+        SimpleSign.XAdES.Internal.XmlSchemas.Validate(signature).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task HasLtvData_RequiresEveryCollectedCertificateAndRevocationObject()
     {
         using var pki = new SyntheticPki();

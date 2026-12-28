@@ -762,7 +762,7 @@ public sealed partial class XadesSignerBuilder
             {
                 logger.LtvIncomplete(operationId);
                 BaselineSigning.AddDowngradeWarnings(warnings, SigningWarningCode.LongTermValidationMaterialUnavailable,
-                    "LTV was requested but no certificate and revocation data could be collected.");
+                    "LTV was requested but its certificate and revocation data is incomplete.");
             }
         }
 
@@ -1151,11 +1151,12 @@ public sealed partial class XadesSignerBuilder
             clockSkewTolerance: ltvOptions.ClockSkewTolerance,
             revocationCache: ltvOptions.RevocationCache,
             reuseCrlsIssuedAfter: CachedCrl.GenTime(XadesSignatureBuilder.ExtractSignatureTimeStamp(signedXml, signatureId)),
+            trustAnchors: _options.TrustAnchors,
             cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!evidence.HasCompleteCoverage)
         {
             throw new SigningException(
-                "The XAdES extended forms need the CRL or OCSP response of every certificate in the path; some could not be collected.",
+                "The XAdES extended forms need the CRL or OCSP response of every certificate in the path; some could not be collected." + evidence.DescribeGaps(),
                 SigningErrorReason.LevelNotAchievable);
         }
 
@@ -1221,6 +1222,7 @@ public sealed partial class XadesSignerBuilder
             clockSkewTolerance: profile.LongTermValidation.ClockSkewTolerance,
             revocationCache: profile.LongTermValidation.RevocationCache,
             reuseCrlsIssuedAfter: CachedCrl.GenTime(timestampToken),
+            trustAnchors: _options.TrustAnchors,
             cancellationToken: cancellationToken).ConfigureAwait(false);
 
         bool hasLtvMaterial = ltvData.CertificateRawData.Count > 0 && ltvData.HasCompleteCoverage;
@@ -1228,14 +1230,10 @@ public sealed partial class XadesSignerBuilder
         {
             if (profile.FailureBehavior == SigningLevelFailureBehavior.Throw)
             {
-                string missingEvidence = string.Join("; ",
-                    (ltvData.CertificateEvidence ?? [])
-                        .Where(item => !item.IsComplete)
-                        .Select(item => $"{item.Thumbprint}: {item.AbsenceReason}"));
                 throw new SigningException(
-                    "LTV was requested but no certificate and revocation data could be collected. " +
+                    "LTV was requested but its certificate and revocation data is incomplete. " +
                     "The requested B-LT/B-LTA level cannot be produced." +
-                    (missingEvidence.Length > 0 ? $" Missing evidence: {missingEvidence}" : string.Empty),
+                    ltvData.DescribeGaps(),
                     SigningErrorReason.LevelNotAchievable);
             }
 

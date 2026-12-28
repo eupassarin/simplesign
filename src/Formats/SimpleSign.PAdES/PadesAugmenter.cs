@@ -266,7 +266,8 @@ public sealed class PadesAugmenter
                 }
 
                 List<X509Certificate2> chain = [signer, .. cms.Certificates.Where(c => !c.RawData.AsSpan().SequenceEqual(signer.RawData))];
-                pdf = await embedder.EmbedLtvDataAsync(pdf, chain, cms.SignatureTimestampToken, cancellationToken).ConfigureAwait(false);
+                pdf = await embedder.EmbedLtvDataAsync(
+                    pdf, chain, cms.SignatureTimestampToken, [], new LongTermValidationOptions(), _trustAnchors, cancellationToken).ConfigureAwait(false);
                 required.Add(signer);
                 if (cms.SignatureTimestampToken is { } token && CmsParser.Parse(token) is { SignerCertificate: { } tsa } tokenCms)
                 {
@@ -277,10 +278,10 @@ public sealed class PadesAugmenter
 
             using var output = new MemoryStream(pdf, writable: false);
             var dss = await DssExtractor.TryReadFullDssDataAsync(output, cancellationToken, _logger).ConfigureAwait(false);
-            if (dss.GlobalCerts.Count == 0 || !LtvEmbedder.HasCompleteEvidence(dss, required))
+            if (LtvEmbedder.FindEvidenceGap(dss, required) is { } gap)
             {
                 throw new SigningException(
-                    "The revocation data of the signatures could not all be collected: the B-LT level cannot be reached.",
+                    $"The revocation data of the signatures could not all be collected: the B-LT level cannot be reached. {gap}",
                     SigningErrorReason.LevelNotAchievable);
             }
 

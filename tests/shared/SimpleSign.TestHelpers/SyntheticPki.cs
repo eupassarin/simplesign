@@ -334,6 +334,35 @@ public sealed class SyntheticPki : IDisposable
         return ExportAndReload(withKey);
     }
 
+    /// <summary>
+    /// Another root's cross-signature of the root: a certificate with the root's name and key, issued by
+    /// <paramref name="subject"/>, with a CRL distribution point and no caIssuers URL (as Sectigo's time-stamping root).
+    /// </summary>
+    /// <returns>The cross-signed root, the other root (both without private key) and the other root's CRL.</returns>
+    public (X509Certificate2 CrossSigned, X509Certificate2 OtherRoot, byte[] Crl) CrossSignRoot(
+        string crlUrl, string subject = "CN=SimpleSign Synthetic Older Root CA, O=SimpleSign Tests")
+    {
+        using var otherKey = RSA.Create(2048);
+        var otherRequest = new CertificateRequest(subject, otherKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        otherRequest.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, critical: true));
+        otherRequest.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, critical: true));
+        otherRequest.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(otherRequest.PublicKey, critical: false));
+        DateTimeOffset notBefore = RootCa.NotBefore.ToUniversalTime();
+        DateTimeOffset notAfter = RootCa.NotAfter.ToUniversalTime();
+        using var other = otherRequest.CreateSelfSigned(notBefore, notAfter);
+
+        var request = new CertificateRequest(RootCa.SubjectName, _rootKey, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, critical: true));
+        request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.KeyCertSign | X509KeyUsageFlags.CrlSign, critical: true));
+        request.CertificateExtensions.Add(new X509SubjectKeyIdentifierExtension(request.PublicKey, critical: false));
+        AddAuthorityKeyIdentifier(request, other);
+        request.CertificateExtensions.Add(BuildCrlDistributionPointExtension(crlUrl));
+        byte[] serial = RandomNumberGenerator.GetBytes(16);
+        serial[0] &= 0x7F;
+        using var cross = request.Create(other, notBefore, notAfter, serial);
+        return (CertificateLoader.LoadCertificate(cross.RawData), CertificateLoader.LoadCertificate(other.RawData), BuildCrl(other, otherKey));
+    }
+
     private static byte[] BuildCrl(
         X509Certificate2 issuer, RSA issuerKey, byte[]? revokedSerial = null,
         DateTimeOffset? thisUpdate = null, DateTimeOffset? nextUpdate = null, bool omitNextUpdate = false)

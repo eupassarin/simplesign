@@ -290,11 +290,12 @@ public sealed class XadesAugmenter
                 outboundPolicy: _httpClientProvider.OutboundPolicy ?? OutboundHttpPolicy.Default,
                 revocationCache: _revocationCache,
                 reuseCrlsIssuedAfter: CachedCrl.GenTime(XadesSignatureBuilder.ExtractSignatureTimeStamp(xml, signatureId)),
+                trustAnchors: _trustAnchors,
                 cancellationToken: cancellationToken).ConfigureAwait(false);
             if (evidence.CertificateRawData.Count == 0 || !evidence.HasCompleteCoverage)
             {
                 throw new SigningException(
-                    "The revocation data of the signature could not all be collected: the B-LT level cannot be reached.",
+                    "The revocation data of the signature could not all be collected: the B-LT level cannot be reached." + evidence.DescribeGaps(),
                     SigningErrorReason.LevelNotAchievable);
             }
 
