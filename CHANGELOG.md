@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-28
+
 ### Added
 
 - `LtvCertificateEvidence.Subject`: the certificate each item of a CAdES evidence collection is about.
