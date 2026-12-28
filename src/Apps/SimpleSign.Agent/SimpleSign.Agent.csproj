@@ -30,7 +30,7 @@
   -->
   <PropertyGroup Condition="'$(RuntimeIdentifier)' != ''">
     <PublishAot>true</PublishAot>
-    <RuntimeFrameworkVersion>10.0.14</RuntimeFrameworkVersion>
+    <RuntimeFrameworkVersion>10.0.16</RuntimeFrameworkVersion>
     <OptimizationPreference>Size</OptimizationPreference>
     <StackTraceSupport>false</StackTraceSupport>
     <EventSourceSupport>false</EventSourceSupport>

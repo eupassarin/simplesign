@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- `System.Security.Cryptography.Xml` 10.0.16 (from 10.0.14), which brings `Microsoft.Bcl.Cryptography` 10.0.16: the
+  earlier one has a denial of service vulnerability (CVE-2026-128145, GHSA-jhxf-6qff-p2jg). The Agent is published with
+  the .NET 10.0.16 runtime for the same reason.
+
 ## [0.19.0] - 2026-12-01
 
 ### Added
