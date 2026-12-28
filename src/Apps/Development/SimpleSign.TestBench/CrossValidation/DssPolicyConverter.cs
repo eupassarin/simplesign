@@ -41,13 +41,13 @@ internal static class DssPolicyConverter
         "AttestationRevocation", "KeyIdentifierPresent", "KeyIdentifierMatch", "X509UrlPresent", "X509UrlMatch",
         "SignatureType", "EllipticCurveKeySize", "ContainerSignedAndTimestampedFilesCovered", "OCSPCertHashPresent",
         "OCSPCertHashMatch", "ReferenceDataNameMatch", "ManifestEntryObjectExistence", "ManifestEntryObjectGroup",
-        "ManifestEntryObjectIntact", "ManifestEntryNameMatch", "PdfVisualDifference", "SunsetDate",
+        "ManifestEntryObjectIntact", "ManifestEntryNameMatch", "PdfRevision", "PdfVisualDifference", "SunsetDate",
         "PolicyQualificationIds", "PolicySupportedByQSCDIds", "QcEuLimitValueCurrency", "MinQcEuLimitValue",
         "MinQcEuRetentionPeriod", "QcEuPDSLocation", "QcType", "QcLegislationCountryCodes", "IssuedToNaturalPerson",
         "IssuedToLegalPerson", "SemanticsIdentifier", "PSD2QcTypeRolesOfPSP", "PSD2QcCompetentAuthorityName",
         "PSD2QcCompetentAuthorityId", "QcQSCDLegislation", "QcIdentificationMethod", "QcPSBCountryOfLegislation",
         "QcPSBAuthSourceIdentification", "QcPSBLegislationIdentification", "LoTEFreshness", "LoTENotExpired",
-        "LoTEWellSigned", "LoTEVersion", "LoTEStructure",
+        "LoTEWellSigned", "LoTEVersion", "LoTEStructure", "AcceptablePQCSignatureAlgo",
     };
 
     /// <summary>

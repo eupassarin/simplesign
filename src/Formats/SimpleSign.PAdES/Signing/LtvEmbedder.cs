@@ -135,7 +135,7 @@ public sealed class LtvEmbedder : ILtvEmbedder
         CancellationToken cancellationToken = default) =>
         EmbedCoreAsync(
             signedPdf, certificateChain, timestampTokenBytes, artifacts,
-            RevocationPreference, _clockSkewTolerance, cancellationToken);
+            RevocationPreference, _clockSkewTolerance, [], cancellationToken);
 
     /// <summary>
     /// Collects revocation data and embeds it, following the signature's own
@@ -155,12 +155,26 @@ public sealed class LtvEmbedder : ILtvEmbedder
         byte[]? timestampTokenBytes,
         IReadOnlyList<PdfDssArtifact> artifacts,
         LongTermValidationOptions options,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EmbedLtvDataAsync(signedPdf, certificateChain, timestampTokenBytes, artifacts, options, [], cancellationToken);
+
+    /// <summary>
+    /// Embeds as <see cref="EmbedLtvDataAsync(byte[], IReadOnlyList{X509Certificate2}, byte[], IReadOnlyList{PdfDssArtifact}, LongTermValidationOptions, CancellationToken)"/>,
+    /// looking for the issuers the chain lacks in <paramref name="trustAnchors"/> before downloading them.
+    /// </summary>
+    internal Task<byte[]> EmbedLtvDataAsync(
+        byte[] signedPdf,
+        IReadOnlyList<X509Certificate2> certificateChain,
+        byte[]? timestampTokenBytes,
+        IReadOnlyList<PdfDssArtifact> artifacts,
+        LongTermValidationOptions options,
+        IReadOnlyList<ITrustAnchorProvider> trustAnchors,
+        CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(options);
         return EmbedCoreAsync(
             signedPdf, certificateChain, timestampTokenBytes, artifacts,
-            options.RevocationPreference, options.ClockSkewTolerance, cancellationToken);
+            options.RevocationPreference, options.ClockSkewTolerance, trustAnchors, cancellationToken);
     }
 
     private async Task<byte[]> EmbedCoreAsync(
@@ -170,6 +184,7 @@ public sealed class LtvEmbedder : ILtvEmbedder
         IReadOnlyList<PdfDssArtifact> artifacts,
         RevocationPreference revocationPreference,
         TimeSpan clockSkewTolerance,
+        IReadOnlyList<ITrustAnchorProvider> trustAnchors,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(signedPdf);
@@ -220,10 +235,18 @@ public sealed class LtvEmbedder : ILtvEmbedder
             CancellationToken = cancellationToken,
         };
         int iteration = 0;
+        var visitedIssuerUrls = new HashSet<string>(StringComparer.Ordinal);
 
         while (workingSet.Count > 0 && iteration < MaxIterations)
         {
             iteration++;
+
+            // The issuers first: an OCSP request needs the certificate's.
+            foreach (var issuer in await FindMissingIssuersAsync(allCerts, trustAnchors, visitedIssuerUrls, cancellationToken).ConfigureAwait(false))
+            {
+                allCerts.Add(issuer);
+                workingSet.Enqueue(issuer);
+            }
 
             var allCertsSnapshot = allCerts.ToList();
 
@@ -317,30 +340,6 @@ public sealed class LtvEmbedder : ILtvEmbedder
                             {
                                 crlBag.Add(crl);
                                 found = true;
-
-                                var crlIssuerDn = CrlClient.ExtractCrlIssuerDn(crl, _logger);
-                                if (crlIssuerDn is not null)
-                                {
-                                    bool crlIssuerFound = allCertsSnapshot.Any(c =>
-                                        c.SubjectName.RawData.AsSpan().SequenceEqual(crlIssuerDn));
-
-                                    if (!crlIssuerFound)
-                                    {
-                                        var crlIssuerCert = await TryFetchCrlIssuerCertAsync(crlIssuerDn, cert, ct).ConfigureAwait(false);
-                                        if (crlIssuerCert is not null)
-                                        {
-                                            if (processedThumbprints.ContainsKey(crlIssuerCert.Thumbprint) ||
-                                                !nextRoundCerts.TryAdd(crlIssuerCert.Thumbprint, crlIssuerCert))
-                                            {
-                                                crlIssuerCert.Dispose();
-                                            }
-                                            else
-                                            {
-                                                _logger.LtvProcessingCert($"CRL issuer discovered: {crlIssuerCert.Subject}");
-                                            }
-                                        }
-                                    }
-                                }
                             }
                             else if (crl is not null)
                             {
@@ -400,6 +399,12 @@ public sealed class LtvEmbedder : ILtvEmbedder
 
     internal static bool HasCompleteEvidence(
         Validation.DssValidationData dss,
+        IReadOnlyList<X509Certificate2> requiredCertificates) =>
+        FindEvidenceGap(dss, requiredCertificates) is null;
+
+    /// <summary>What the DSS lacks to cover <paramref name="requiredCertificates"/>, naming the certificate; null when it is complete.</summary>
+    internal static string? FindEvidenceGap(
+        Validation.DssValidationData dss,
         IReadOnlyList<X509Certificate2> requiredCertificates)
     {
         var embeddedCertificates = new List<X509Certificate2>();
@@ -410,13 +415,13 @@ public sealed class LtvEmbedder : ILtvEmbedder
                 embeddedCertificates.Add(CertificateLoader.LoadCertificate(raw));
             }
 
-            return EmbeddedRevocationEvidence.CoversAll(
+            return EmbeddedRevocationEvidence.FindGap(
                 requiredCertificates, embeddedCertificates, dss.GlobalOcsps, dss.GlobalCrls,
                 DateTimeOffset.UtcNow, RevocationEvidence.CollectedEvidenceOcspClient());
         }
         catch (Exception ex) when (ex is CryptographicException or InvalidDataException)
         {
-            return false;
+            return $"The validation data of the document cannot be read: {ex.Message}";
         }
         finally
         {
@@ -660,42 +665,69 @@ public sealed class LtvEmbedder : ILtvEmbedder
         cert.Extensions[Oids.OcspNoCheck] is not null;
 
     /// <summary>
-    /// Attempts to fetch the CRL issuer certificate via the cert's AIA caIssuers URL.
-    /// Returns the certificate if found and its subject matches the expected CRL issuer DN.
-    /// Returns null if the certificate cannot be fetched or doesn't match.
+    /// The certificates that complete the paths of <paramref name="certificates"/>: from the configured trust anchors,
+    /// then through AIA (caIssuers). For a cross-signed root that names no issuer to download, the self-signed version
+    /// is looked for where the certificates it issued say their issuer is.
     /// </summary>
-    private async Task<X509Certificate2?> TryFetchCrlIssuerCertAsync(
-        byte[] expectedIssuerDn,
-        X509Certificate2 currentCert,
+    private async Task<List<X509Certificate2>> FindMissingIssuersAsync(
+        List<X509Certificate2> certificates,
+        IReadOnlyList<ITrustAnchorProvider> trustAnchors,
+        HashSet<string> visitedUrls,
         CancellationToken ct)
     {
-        // Try caIssuers from the current cert's AIA extension
-        var caIssuersUrl = OcspClient.GetCaIssuersUrl(currentCert);
-        if (caIssuersUrl is null)
+        const int MaxCertificates = 20; // guard against pathological chains
+        var found = CertificateIssuers.FromTrustAnchors(certificates, trustAnchors);
+        List<X509Certificate2> available = [.. certificates, .. found];
+        for (int i = 0; i < available.Count && found.Count < MaxCertificates; i++)
         {
-            return null;
+            var certificate = available[i];
+            if (!CertificateIssuers.IsIssuerMissing(certificate, available))
+            {
+                continue;
+            }
+
+            var issued = available.Where(c => c.IssuerName.RawData.AsSpan().SequenceEqual(certificate.SubjectName.RawData));
+            List<string> urls = [.. new[] { certificate }.Concat(issued).SelectMany(CaIssuersUrls)];
+            foreach (string url in urls.Where(visitedUrls.Add))
+            {
+                var downloaded = await DownloadCertificatesAsync(url, ct).ConfigureAwait(false);
+                var chosen = CertificateIssuers.Choose(certificate, downloaded);
+                foreach (var other in downloaded.Where(c => !ReferenceEquals(c, chosen)))
+                {
+                    other.Dispose();
+                }
+
+                if (chosen is not null)
+                {
+                    _logger.LtvProcessingCert($"Issuer discovered: {chosen.Subject}");
+                    List<X509Certificate2> completed = [chosen, .. CertificateIssuers.FromTrustAnchors([.. available, chosen], trustAnchors)];
+                    available.AddRange(completed);
+                    found.AddRange(completed);
+                    break;
+                }
+            }
         }
 
+        return found;
+    }
+
+    private static IEnumerable<string> CaIssuersUrls(X509Certificate2 certificate) =>
+        certificate.Extensions[Oids.AuthorityInfoAccess] is { } extension
+            ? CertificateChainUtility.ExtractAiaUrls(extension.RawData)
+            : [];
+
+    /// <summary>The certificates at a caIssuers URL, one or a PKCS#7 bundle (.p7c); none when it cannot be downloaded or read.</summary>
+    private async Task<List<X509Certificate2>> DownloadCertificatesAsync(string url, CancellationToken ct)
+    {
         try
         {
-            var certBytes = await ResilientHttp.GetBytesAsync(_httpClient, caIssuersUrl, logger: _logger, policy: _outboundPolicy, ct: ct).ConfigureAwait(false);
-            if (certBytes is null)
-            {
-                return null;
-            }
-
-            var fetchedCert = CertificateLoader.LoadCertificate(certBytes);
-            if (fetchedCert.SubjectName.RawData.AsSpan().SequenceEqual(expectedIssuerDn))
-            {
-                return fetchedCert;
-            }
-
-            fetchedCert.Dispose();
-            return null;
+            byte[]? bytes = await ResilientHttp.GetBytesAsync(_httpClient, url, logger: _logger, policy: _outboundPolicy, ct: ct).ConfigureAwait(false);
+            return bytes is null ? [] : [.. CertificateChainUtility.LoadCertsFromBytes(bytes, _logger)];
         }
-        catch (Exception ex) when (ex is HttpRequestException or CryptographicException)
+        catch (Exception ex) when (ex is HttpRequestException or CryptographicException or InvalidOperationException)
         {
-            return null;
+            _logger.LtvProcessingCert($"Issuer not downloaded from {url}: {ex.Message}");
+            return [];
         }
     }
 }

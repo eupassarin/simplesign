@@ -136,18 +136,7 @@ internal static partial class XadesSignatureBuilder
             var revValues = doc.CreateElement("RevocationValues", XadesUris.XadesNamespace);
             revValues.SetAttribute("Id", XadesUris.RevocationValuesIdPrefix + idSuffix);
 
-            if (ltvData.OcspResponses.Count > 0)
-            {
-                var ocspRefs = doc.CreateElement("OCSPValues", XadesUris.XadesNamespace);
-                foreach (var ocspBytes in ltvData.OcspResponses)
-                {
-                    var encOcsp = doc.CreateElement("EncapsulatedOCSPValue", XadesUris.XadesNamespace);
-                    encOcsp.InnerText = Convert.ToBase64String(ocspBytes);
-                    ocspRefs.AppendChild(encOcsp);
-                }
-                revValues.AppendChild(ocspRefs);
-            }
-
+            // CRLValues before OCSPValues: the order of RevocationValuesType in the XAdES schema.
             if (ltvData.Crls.Count > 0)
             {
                 var crlRefs = doc.CreateElement("CRLValues", XadesUris.XadesNamespace);
@@ -158,6 +147,18 @@ internal static partial class XadesSignatureBuilder
                     crlRefs.AppendChild(encCrl);
                 }
                 revValues.AppendChild(crlRefs);
+            }
+
+            if (ltvData.OcspResponses.Count > 0)
+            {
+                var ocspRefs = doc.CreateElement("OCSPValues", XadesUris.XadesNamespace);
+                foreach (var ocspBytes in ltvData.OcspResponses)
+                {
+                    var encOcsp = doc.CreateElement("EncapsulatedOCSPValue", XadesUris.XadesNamespace);
+                    encOcsp.InnerText = Convert.ToBase64String(ocspBytes);
+                    ocspRefs.AppendChild(encOcsp);
+                }
+                revValues.AppendChild(ocspRefs);
             }
 
             unsignedProps.AppendChild(revValues);

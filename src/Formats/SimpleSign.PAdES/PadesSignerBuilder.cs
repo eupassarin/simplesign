@@ -1180,7 +1180,9 @@ public sealed partial class PadesSignerBuilder
 
         var chain = BuildChainWithSigner();
 
-        var ltvPdf = await ltvEmbedder.EmbedLtvDataAsync(signedPdf, chain, timestampTokenBytes, _options.DssArtifacts, ltvOptions, cancellationToken).ConfigureAwait(false);
+        var ltvPdf = await (ltvEmbedder is LtvEmbedder embedder
+            ? embedder.EmbedLtvDataAsync(signedPdf, chain, timestampTokenBytes, _options.DssArtifacts, ltvOptions, _options.AllTrustAnchors, cancellationToken)
+            : ltvEmbedder.EmbedLtvDataAsync(signedPdf, chain, timestampTokenBytes, _options.DssArtifacts, ltvOptions, cancellationToken)).ConfigureAwait(false);
 
         outputStream.Seek(0, SeekOrigin.Begin);
         outputStream.SetLength(0);
@@ -1191,30 +1193,31 @@ public sealed partial class PadesSignerBuilder
         // revocation values (OCSP or CRL).
         var dss = await DssExtractor.TryReadFullDssDataAsync(outputStream, cancellationToken, logger).ConfigureAwait(false);
         var requiredCertificates = BuildRequiredLtvCertificates(timestampTokenBytes, out var disposableTsaCertificates);
-        bool dssEmbedded;
+        string? gap;
         try
         {
-            dssEmbedded = dss.GlobalCerts.Count > 0 &&
-                LtvEmbedder.HasCompleteEvidence(dss, requiredCertificates);
+            gap = LtvEmbedder.FindEvidenceGap(dss, requiredCertificates);
         }
         finally
         {
             DisposeCertificates(disposableTsaCertificates);
         }
+
+        bool dssEmbedded = gap is null;
         if (!dssEmbedded)
         {
             logger.LtvEmbeddingFailed(opId);
             if (profile.FailureBehavior == SigningLevelFailureBehavior.Throw)
             {
                 throw new SigningException(
-                    "LTV was requested but no revocation data could be collected — DSS was not embedded. " +
+                    $"LTV was requested but its validation data is incomplete. {gap} " +
                     "The requested B-LT/B-LTA level cannot be produced.",
                     SigningErrorReason.LevelNotAchievable);
             }
 
             BaselineSigning.AddDowngradeWarnings(
                 warnings, SigningWarningCode.LongTermValidationMaterialUnavailable,
-                "LTV was requested but no revocation data could be collected — DSS not embedded.");
+                $"LTV was requested but its validation data is incomplete. {gap}");
         }
 
         return (dssEmbedded, outputStream);

@@ -18,11 +18,18 @@ internal sealed record LtvEvidence(
 {
     /// <summary>True when every non-self-signed certificate has an embedded issuer and revocation object.</summary>
     internal bool HasCompleteCoverage => CertificateEvidence is not null && CertificateEvidence.All(e => e.IsComplete);
+
+    /// <summary>The certificates without complete evidence and why, to end an error message; empty when there is none.</summary>
+    internal string DescribeGaps() => LtvEvidenceItem.DescribeGaps(
+        (CertificateEvidence ?? []).Where(e => !e.IsComplete).Select(e => (e.Subject, e.Thumbprint, e.AbsenceReason)));
 }
 
 /// <summary>Collected validation evidence for one certificate in an LTV path.</summary>
 internal sealed record LtvEvidenceItem(string Thumbprint, bool IsComplete)
 {
+    /// <summary>The certificate's subject, to name it in messages.</summary>
+    public string? Subject { get; init; }
+
     /// <summary>The issuer certificate used to validate the revocation object, when required.</summary>
     public string? IssuerThumbprint { get; init; }
 
@@ -31,6 +38,13 @@ internal sealed record LtvEvidenceItem(string Thumbprint, bool IsComplete)
 
     /// <summary>The reason evidence could not be completed, when applicable.</summary>
     public string? AbsenceReason { get; init; }
+
+    /// <summary>Formats incomplete items for an error message.</summary>
+    internal static string DescribeGaps(IEnumerable<(string? Subject, string Thumbprint, string? Reason)> gaps)
+    {
+        string text = string.Join("; ", gaps.Select(gap => $"'{gap.Subject}' ({gap.Thumbprint}): {gap.Reason}"));
+        return text.Length > 0 ? $" Missing evidence: {text}" : string.Empty;
+    }
 }
 
 /// <summary>Identifies the revocation object that completes a certificate's LTV evidence.</summary>
@@ -68,6 +82,7 @@ internal static class LtvEvidenceCollector
     /// <param name="clockSkewTolerance">Clock skew allowed for fetched OCSP responses (default 5 minutes).</param>
     /// <param name="revocationCache">A shared CRL cache (see <see cref="CachedCrl"/>), or null.</param>
     /// <param name="reuseCrlsIssuedAfter">The time a cached CRL must have been issued after to be reused; null to never reuse.</param>
+    /// <param name="trustAnchors">Configured trust anchors, where an issuer not found through AIA is looked for.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>Collected certificate raw data, OCSP responses, and CRLs.</returns>
     internal static async Task<LtvEvidence> CollectAsync(
@@ -81,6 +96,7 @@ internal static class LtvEvidenceCollector
         TimeSpan? clockSkewTolerance = null,
         IRevocationCache? revocationCache = null,
         DateTimeOffset? reuseCrlsIssuedAfter = null,
+        IReadOnlyList<ITrustAnchorProvider>? trustAnchors = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(httpClient);
@@ -125,6 +141,8 @@ internal static class LtvEvidenceCollector
         {
             logger?.LogWarning("AIA certificate discovery: {Warning}", warning);
         }
+
+        allCerts.AddRange(CertificateIssuers.FromTrustAnchors(allCerts, trustAnchors));
 
         var ocspResponses = new List<byte[]>();
         var crls = new List<byte[]>();
@@ -235,6 +253,20 @@ internal static class LtvEvidenceCollector
                 {
                     evidence.Add(new LtvEvidenceItem(thumbprint, true)
                     {
+                        Subject = cert.Subject,
+                        RevocationEvidenceKind = LtvEvidenceKind.NotRequired,
+                    });
+                    continue;
+                }
+
+                // The self-signed version of a cross-signed root ends the path: its other issuers are not needed. The
+                // CRL is embedded when it can be had, for a validator that trusts one of them.
+                if (issuer is null && allCerts.Any(candidate => CertificateIssuers.IsSelfSignedVersionOf(candidate, cert)))
+                {
+                    _ = await TryCrlAsync(cert).ConfigureAwait(false);
+                    evidence.Add(new LtvEvidenceItem(thumbprint, true)
+                    {
+                        Subject = cert.Subject,
                         RevocationEvidenceKind = LtvEvidenceKind.NotRequired,
                     });
                     continue;
@@ -243,7 +275,7 @@ internal static class LtvEvidenceCollector
                 bool hasOcspForCertificate = false;
                 bool hasCrlForCertificate = false;
                 string? issuerThumbprint = issuer?.Thumbprint;
-                string? absenceReason = issuer is null ? "The issuer certificate is not available." : null;
+                string? absenceReason = issuer is null ? $"The issuer certificate ('{cert.Issuer}') is not available." : null;
 
                 // The preferred source is tried first; the other one only when it gives nothing.
                 if (issuer is not null)
@@ -272,6 +304,7 @@ internal static class LtvEvidenceCollector
                     : hasCrlForCertificate ? LtvEvidenceKind.Crl : LtvEvidenceKind.None;
                 evidence.Add(new LtvEvidenceItem(thumbprint, kind != LtvEvidenceKind.None)
                 {
+                    Subject = cert.Subject,
                     IssuerThumbprint = issuerThumbprint,
                     RevocationEvidenceKind = kind,
                     AbsenceReason = kind == LtvEvidenceKind.None

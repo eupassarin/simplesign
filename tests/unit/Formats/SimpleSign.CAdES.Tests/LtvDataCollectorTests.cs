@@ -322,4 +322,47 @@ public sealed class LtvDataCollectorTests : IDisposable
                 : new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(crl) });
         }));
     }
+
+    [Theory(DisplayName = "A bundle with cross-signed versions of the root is complete with its self-signed version only")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task CollectAsync_CrossSignedRootsInAiaBundle_NeedTheSelfSignedVersion(bool withSelfSigned)
+    {
+        const string Host = "http://198.51.100.20/";
+        using var pki = new SyntheticPki(Host + "leaf.crl", null, Host + "intermediate.crl", Host + "root.p7c");
+        var (first, firstRoot, firstCrl) = pki.CrossSignRoot(Host + "first.crl", "CN=First Older Root");
+        var (second, secondRoot, secondCrl) = pki.CrossSignRoot(Host + "second.crl", "CN=Second Older Root");
+        using var selfSigned = SimpleSign.Core.Crypto.CertificateLoader.LoadCertificate(pki.RootCa.RawData);
+        X509Certificate2Collection bundle = withSelfSigned ? [first, second, selfSigned] : [first, second];
+        byte[] p7c = bundle.Export(X509ContentType.Pkcs7)!;
+        using var httpClient = new HttpClient(new MockHttpHandler(request =>
+        {
+            byte[]? bytes = request.RequestUri!.AbsolutePath switch
+            {
+                "/leaf.crl" => pki.BuildLeafCrl(),
+                "/intermediate.crl" => pki.BuildIntermediateCrl(),
+                "/first.crl" => firstCrl,
+                "/second.crl" => secondCrl,
+                "/root.p7c" => p7c,
+                _ => null,
+            };
+            return Task.FromResult(bytes is null
+                ? new HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+                : new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+        }));
+
+        var result = await LtvDataCollector.CollectAsync(httpClient, pki.Leaf, [pki.IntermediateCa, first], null);
+
+        result.HasCompleteCoverage.ShouldBe(withSelfSigned);
+        if (!withSelfSigned)
+        {
+            result.DescribeGaps().ShouldContain("CN=Second Older Root");
+            result.CertificateEvidence!.Where(e => !e.IsComplete).ShouldAllBe(e => e.Subject == pki.RootCa.Subject);
+        }
+
+        foreach (var certificate in new[] { first, firstRoot, second, secondRoot })
+        {
+            certificate.Dispose();
+        }
+    }
 }

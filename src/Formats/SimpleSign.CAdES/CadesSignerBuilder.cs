@@ -696,7 +696,7 @@ public sealed partial class CadesSignerBuilder
             {
                 logger.LtvIncomplete(operationId);
                 BaselineSigning.AddDowngradeWarnings(warnings, SigningWarningCode.LongTermValidationMaterialUnavailable,
-                    "LTV was requested but no certificate and revocation data could be collected.");
+                    "LTV was requested but its certificate and revocation data is incomplete.");
             }
         }
 
@@ -1106,11 +1106,11 @@ public sealed partial class CadesSignerBuilder
         var ltvOptions = _options.Profile.LongTermValidation ?? new LongTermValidationOptions();
         var evidence = await LtvDataCollector.CollectAsync(
             provider, certificate, known, logger, ltvOptions,
-            CachedCrl.GenTime(CmsParser.Parse(cms, logger)?.SignatureTimestampToken), ocspClient: null, cancellationToken).ConfigureAwait(false);
+            CachedCrl.GenTime(CmsParser.Parse(cms, logger)?.SignatureTimestampToken), ocspClient: null, _options.TrustAnchors, cancellationToken).ConfigureAwait(false);
         if (!evidence.HasCompleteCoverage)
         {
             throw new SigningException(
-                "Extended validation data needs the CRL or OCSP response of every certificate in the path; some could not be collected.",
+                "Extended validation data needs the CRL or OCSP response of every certificate in the path; some could not be collected." + evidence.DescribeGaps(),
                 SigningErrorReason.LevelNotAchievable);
         }
 
@@ -1187,7 +1187,7 @@ public sealed partial class CadesSignerBuilder
         var ltvProvider = profile.LongTermValidation!.HttpClientProvider ?? _options.Dependencies.HttpClientProvider;
         var ltvData = await LtvDataCollector.CollectAsync(
             ltvProvider, certificate, allKnownCerts, logger, profile.LongTermValidation,
-            CachedCrl.GenTime(timestampToken), ocspClient: null, cancellationToken).ConfigureAwait(false);
+            CachedCrl.GenTime(timestampToken), ocspClient: null, _options.TrustAnchors, cancellationToken).ConfigureAwait(false);
 
         bool hasLtvMaterial = ltvData.CertificateRawData.Count > 0 && ltvData.HasCompleteCoverage;
         if (!hasLtvMaterial)
@@ -1195,8 +1195,8 @@ public sealed partial class CadesSignerBuilder
             if (profile.FailureBehavior == SigningLevelFailureBehavior.Throw)
             {
                 throw new SigningException(
-                    "LTV was requested but no certificate and revocation data could be collected. " +
-                    "The requested B-LT/B-LTA level cannot be produced.",
+                    "LTV was requested but its certificate and revocation data is incomplete. " +
+                    "The requested B-LT/B-LTA level cannot be produced." + ltvData.DescribeGaps(),
                     SigningErrorReason.LevelNotAchievable);
             }
 

@@ -7,6 +7,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-28
+
+### Added
+
+- `LtvCertificateEvidence.Subject`: the certificate each item of a CAdES evidence collection is about.
+
+### Changed
+
+- When B-LT cannot be reached, the `SigningException` (`LevelNotAchievable`) of the signers and augmenters names the
+  certificate whose evidence is incomplete and why, instead of saying that no revocation data could be collected.
+
+### Fixed
+
+- **B-LT with a time-stamp whose token carries a cross-signed root** (`TimestampOptions.Sectigo`, Entrust's TSA) failed
+  with `LevelNotAchievable` in PAdES, CAdES and XAdES: the issuer of the cross-signed root was required. It no longer is
+  when the self-signed version of that root (same name and key) is available, and the PAdES signer looks for it.
+- A missing issuer is also looked for in the configured trust anchors (`WithTrustAnchors`, `WithProfile`), never in the
+  operating system's store. The PAdES signer reads issuers served as a PKCS#7 bundle (`.p7c`), and takes an issuer
+  only when its key verifies the certificate.
+- XAdES `RevocationValues` with both kinds of revocation data had `OCSPValues` before `CRLValues`, against the XAdES
+  schema's order (EU DSS: "The structure of the signature is not valid!").
+
+### Security
+
+- `System.Security.Cryptography.Xml` 10.0.16 (from 10.0.14), which brings `Microsoft.Bcl.Cryptography` 10.0.16: the
+  earlier one has a denial of service vulnerability (CVE-2026-128145, GHSA-jhxf-6qff-p2jg). The Agent is published with
+  the .NET 10.0.16 runtime for the same reason.
+
 ## [0.19.0] - 2026-12-01
 
 ### Added
