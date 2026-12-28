@@ -66,6 +66,7 @@ Root: SimpleSign `ValidationConstraints` = DSS `ConstraintsParameters`.
 | `TrustServiceTypeIdentifier`, `TrustServiceStatus` | same | evaluated | `TrustedList` already reads the service type and status. |
 | `DocMDP`, `FieldMDP`, `SigFieldLock`, `FormFillChanges`, `AnnotationChanges`, `UndefinedChanges`, `PdfPageDifference`, `PdfAnnotationOverlap` | same | evaluated | PAdES: the revision the signature covers is compared with the final one (protection against shadow attacks); validation data (DSS) and document timestamps are not changes. Not reported for CAdES/XAdES. |
 | `ReferenceDataNameMatch`, `ManifestEntryObjectExistence`, `ManifestEntryObjectGroup`, `ManifestEntryObjectIntact`, `ManifestEntryNameMatch` | same | removed | ASiC-E and `ds:Manifest`, not supported. |
+| `PdfRevision` | same | removed | In DSS after 6.3: whether the signed revision is consistent. SimpleSign compares revisions through the constraints above. |
 | `PdfVisualDifference` | same | removed | Needs rendering the pages; SimpleSign has no PDF renderer. |
 
 ### SigningCertificate / CACertificate (certificate constraints)
@@ -125,6 +126,7 @@ Root: SimpleSign `ValidationConstraints` = DSS `ConstraintsParameters`.
 | Elements | Name in DSS | State | Why |
 |---|---|---|---|
 | AcceptableEncryptionAlgo, MiniPublicKeySize, AcceptableDigestAlgo, AlgoExpirationDate (Format, UpdateDate, LevelAfterUpdate) | same | evaluated | Also per context, and from an ETSI TS 119 322 suite. |
+| `AcceptablePQCSignatureAlgo` | same | removed | In DSS after 6.3: post-quantum signature algorithms (ML-DSA, SLH-DSA), which SimpleSign neither makes nor validates. |
 | Model (SHELL, CHAIN, HYBRID) | same | evaluated |  |
 
 ### TrustedLists (eIDAS in DSS)

@@ -49,7 +49,8 @@ public sealed class IcpBrasilPolicyIntegrationTests
         {
             Certificate = cms.SignerCertificate!,
             Certificates = [],
-            ValidationTime = cms.SigningTime,
+            // The date in the signature dictionary (/M): the CMS has no signing-time, and the signer has expired since.
+            ValidationTime = new DateTimeOffset(2026, 1, 29, 13, 59, 50, TimeSpan.FromHours(-3)),
             CheckRevocation = false,
         });
 
